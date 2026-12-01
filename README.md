@@ -35,7 +35,7 @@ Data are stored locally on your browser. Thus, please do not mess with Tailwind 
 
 ### 使用与用途
 
-所以用户皆可下载、使用、二次创作、调整文件的内容。
+所有用户皆可下载、使用、二次创作、调整文件的内容。
 
 无需复杂下载流程，只需下载index.html并用浏览器打开即可。
 
