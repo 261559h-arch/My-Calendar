@@ -8,6 +8,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- FontAwesome icons for classic UI buttons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- mammoth.js: reads Word (.docx) files for Notepad import -->
+    <script src="https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js"></script>
     
     <style>
         :root {
@@ -139,6 +141,32 @@
         .notepad-editor code { background: #eee8dc; padding: 0.1em 0.35em; border-radius: 3px; font-size: 0.9em; font-family: 'Courier New', monospace; }
         .notepad-editor a { color: #4a6b82; text-decoration: underline; }
 
+        /* Compact Task Notes editor (shares .notepad-editor's placeholder/heading/list
+           styling above), sized small with room reserved bottom-right for the expand
+           button so it never overlaps typed text. */
+        /* Toolbar dropdowns (Heading / Color / Export / Task Notes heading): never wider
+           or taller than the window, scroll if needed, and wrap long labels instead of
+           running off-screen. Position itself is set in JS (openRichMenuAt). */
+        .rich-toolbar-menu {
+            max-width: calc(100vw - 16px);
+            max-height: calc(100vh - 16px);
+            overflow-y: auto;
+            overflow-x: hidden;
+            box-sizing: border-box;
+        }
+        .rich-toolbar-menu button {
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
+        .mini-editor {
+            min-height: 48px;
+            max-height: 140px;
+            overflow-y: auto;
+            line-height: 1.4;
+            padding-bottom: 1.1rem;
+        }
+
         /* Subtle "darken on hover" affordance for form controls that don't scale (date
            fields, dropdowns) — makes it clear they're interactive without the scale-up
            treatment used on round icon buttons. */
@@ -201,7 +229,7 @@
         <!-- Right: Notes Toggle Button -->
         <div class="flex items-center space-x-2">
             <button id="keybindSettingsBtn" onclick="openKeybindModal()" title="Keyboard & Mouse Shortcuts" class="w-8 h-8 flex items-center justify-center bg-[#f7f3eb] hover:bg-[#ffffff] text-[#4a4033] rounded-full border border-[#c4baa8] classic-shadow transition transform hover:scale-110">
-                <i class="fa-solid fa-keyboard text-xs"></i>
+                <i class="fa-solid fa-gear text-xs"></i>
             </button>
             <button id="drawerToggleBtn" onclick="openNotepad()" title="Notes" class="w-8 h-8 flex items-center justify-center bg-[#5c5243] hover:bg-[#4a4235] text-white rounded-full border border-[#3d3529] classic-shadow transition transform hover:scale-110">
                 <i class="fa-solid fa-note-sticky text-xs"></i>
@@ -341,8 +369,25 @@
 
                             <div>
                                 <label class="block text-[11px] text-[#6b6152] font-semibold mb-0.5">Notes (Optional)</label>
-                                <textarea id="eventNotes" rows="2" placeholder="Details..." 
-                                          class="w-full text-xs px-2.5 py-1.5 rounded border border-[#c8bead] bg-[#fffdfa] focus:outline-none focus:border-[#4a6b82] classic-inset-shadow resize-none"></textarea>
+                                <div class="relative border border-[#c8bead] rounded bg-[#fffdfa] classic-inset-shadow overflow-hidden">
+                                    <div class="flex items-center gap-1 px-1.5 py-1 border-b border-[#ded6c8] bg-[#f4eee2]">
+                                        <button type="button" onmousedown="event.preventDefault()" onclick="richExec('eventNotes','bold')" title="Bold" class="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-[#5c5243] hover:bg-[#e4dccf] rounded">B</button>
+                                        <select onmousedown="event.preventDefault()" onchange="richApplyFontSize('eventNotes', this.value); this.selectedIndex=0;" title="Font Size" class="h-5 px-0.5 text-[9px] border border-[#c8bead] rounded bg-white text-[#5c5243] cursor-pointer">
+                                            <option value="" selected disabled>Size</option>
+                                            <option value="10">10px</option>
+                                            <option value="12">12px</option>
+                                            <option value="14">14px</option>
+                                            <option value="18">18px</option>
+                                            <option value="24">24px</option>
+                                        </select>
+                                        <input type="color" onmousedown="event.preventDefault()" onchange="richExec('eventNotes','foreColor', this.value)" title="Text Color" value="#c0392b" class="w-5 h-5 p-0 border border-[#c8bead] rounded cursor-pointer bg-white">
+                                    </div>
+                                    <div id="eventNotes" contenteditable="true" oninput="syncNotesFullscreenMirror('eventNotes')" data-placeholder="Details..."
+                                         class="notepad-editor mini-editor w-full text-xs px-2.5 py-1.5 focus:outline-none"></div>
+                                    <button type="button" onclick="openNotesFullscreen('eventNotes')" title="Expand to full editor" class="absolute bottom-1 right-1 w-5 h-5 flex items-center justify-center text-[#857c6e] hover:text-[#3d3529] hover:bg-[#e4dccf] rounded transition">
+                                        <i class="fa-solid fa-up-right-and-down-left-from-center text-[9px]"></i>
+                                    </button>
+                                </div>
                             </div>
 
                             <button type="submit" class="w-full py-1.5 text-xs font-semibold bg-[#4a6b82] hover:bg-[#3c596e] text-white rounded shadow-sm transition">
@@ -542,17 +587,17 @@
 
     <!-- ADMIN AUTHENTICATION PASSWORD MODAL -->
     <div id="keybindModal" onclick="if(event.target===this) closeKeybindModal()" class="fixed inset-0 bg-black/40 backdrop-blur-[1px] hidden items-center justify-center z-50 p-4">
-        <div class="bg-[#fdfbf7] rounded-lg shadow-2xl border border-[#c8bead] w-full max-w-md">
-            <div class="flex items-center justify-between px-4 py-3 border-b border-[#ded6c8] bg-[#ede7da] rounded-t-lg">
+        <div class="bg-[#fdfbf7] rounded-lg shadow-2xl border border-[#c8bead] w-full max-w-md max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-[#ded6c8] bg-[#ede7da] shrink-0">
                 <h3 class="font-serif font-bold text-base text-[#3d3529] flex items-center space-x-2">
-                    <i class="fa-solid fa-keyboard text-[#5c5243]"></i>
+                    <i class="fa-solid fa-gear text-[#5c5243]"></i>
                     <span>Keyboard & Mouse Shortcuts</span>
                 </h3>
                 <button onclick="closeKeybindModal()" class="text-[#857c6e] hover:text-[#3d3529]">
                     <i class="fa-solid fa-xmark text-lg"></i>
                 </button>
             </div>
-            <div class="p-4 space-y-3">
+            <div class="p-4 space-y-3 flex-1 min-h-0 overflow-y-auto">
                 <p class="text-[11px] text-[#857c6e] leading-relaxed">
                     Each action can have multiple bindings. Click <span class="font-bold">Bind</span>, then press any keyboard key, mouse side button (Mouse 4 / Mouse 5 "Back" & "Forward"), or tilt a horizontal scroll wheel left/right (common on Logitech mice) to add it — press <span class="font-bold">Esc</span> or click Bind again to cancel while listening. Click <span class="font-bold">Delete</span>, then click one of the bindings shown to remove just that one — click Delete again to cancel. Pressing the same input again toggles the popup it opened closed — e.g. if a key opens the Priority List, pressing it again closes that Priority List, same as Esc.
                 </p>
@@ -561,7 +606,7 @@
                 </div>
                 <p id="keybindConflictNote" class="text-[10px] text-[#a85d5d] hidden"></p>
             </div>
-            <div class="flex items-center justify-between px-4 py-3 border-t border-[#ded6c8] bg-[#ede7da] rounded-b-lg">
+            <div class="flex items-center justify-between px-4 py-3 border-t border-[#ded6c8] bg-[#ede7da] shrink-0">
                 <button onclick="resetKeybindsToDefaults()" class="px-3 py-1.5 text-xs font-semibold bg-[#e4dccf] hover:bg-[#d8cebe] text-[#3d3529] rounded border border-[#c8bead]">
                     <i class="fa-solid fa-rotate-left mr-1"></i> Reset to Defaults
                 </button>
@@ -782,7 +827,25 @@
                 </div>
                 <div>
                     <label class="block text-[11px] text-[#6b6152] font-semibold mb-0.5">Notes / Description</label>
-                    <textarea id="editEventNotes" rows="2" class="w-full text-xs px-2.5 py-1.5 rounded border border-[#c8bead] bg-[#fffdfa] focus:outline-none focus:border-[#4a6b82] classic-inset-shadow resize-none"></textarea>
+                    <div class="relative border border-[#c8bead] rounded bg-[#fffdfa] classic-inset-shadow overflow-hidden">
+                        <div class="flex items-center gap-1 px-1.5 py-1 border-b border-[#ded6c8] bg-[#f4eee2]">
+                            <button type="button" onmousedown="event.preventDefault()" onclick="richExec('editEventNotes','bold')" title="Bold" class="w-5 h-5 flex items-center justify-center text-[10px] font-bold text-[#5c5243] hover:bg-[#e4dccf] rounded">B</button>
+                            <select onmousedown="event.preventDefault()" onchange="richApplyFontSize('editEventNotes', this.value); this.selectedIndex=0;" title="Font Size" class="h-5 px-0.5 text-[9px] border border-[#c8bead] rounded bg-white text-[#5c5243] cursor-pointer">
+                                <option value="" selected disabled>Size</option>
+                                <option value="10">10px</option>
+                                <option value="12">12px</option>
+                                <option value="14">14px</option>
+                                <option value="18">18px</option>
+                                <option value="24">24px</option>
+                            </select>
+                            <input type="color" onmousedown="event.preventDefault()" onchange="richExec('editEventNotes','foreColor', this.value)" title="Text Color" value="#c0392b" class="w-5 h-5 p-0 border border-[#c8bead] rounded cursor-pointer bg-white">
+                        </div>
+                        <div id="editEventNotes" contenteditable="true" oninput="syncNotesFullscreenMirror('editEventNotes')" data-placeholder="Details..."
+                             class="notepad-editor mini-editor w-full text-xs px-2.5 py-1.5 focus:outline-none"></div>
+                        <button type="button" onclick="openNotesFullscreen('editEventNotes')" title="Expand to full editor" class="absolute bottom-1 right-1 w-5 h-5 flex items-center justify-center text-[#857c6e] hover:text-[#3d3529] hover:bg-[#e4dccf] rounded transition">
+                            <i class="fa-solid fa-up-right-and-down-left-from-center text-[9px]"></i>
+                        </button>
+                    </div>
                 </div>
                 <div class="pt-2 flex justify-end space-x-2 border-t border-[#ded6c8]">
                     <button type="button" onclick="closeEditEventModal()" class="px-3 py-1.5 text-xs font-semibold bg-[#e4dccf] hover:bg-[#d8cebe] text-[#3d3529] rounded border border-[#c8bead]">
@@ -793,6 +856,57 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Task Notes Fullscreen Editor — a bigger surface with the full text-formatting
+         toolkit (Bold/Italic/Underline/Heading/Font Size/Lists/Code/Color) for whichever
+         Notes field opened it. No versions, save button, or file management — it's just
+         a larger editing surface for that one field; "Done" syncs back and closes. -->
+    <div id="notesFullscreenModal" onclick="if(event.target===this) closeNotesFullscreen()" class="fixed inset-0 bg-black/50 backdrop-blur-[1px] hidden items-center justify-center z-[80] p-4">
+        <div class="bg-[#fdfbf7] border border-[#c8bead] rounded-lg shadow-2xl w-full max-w-2xl h-[80vh] flex flex-col overflow-hidden">
+            <div class="bg-[#ede7da] px-4 py-3 border-b border-[#c8bead] flex items-center justify-between shrink-0">
+                <h3 class="font-serif font-bold text-base text-[#3d3529] flex items-center gap-2">
+                    <i class="fa-solid fa-note-sticky text-[#5c5243]"></i>
+                    <span>Edit Notes</span>
+                </h3>
+                <button onclick="closeNotesFullscreen()" class="px-3 py-1.5 text-xs font-semibold bg-[#4a6b82] hover:bg-[#3c596e] text-white rounded">
+                    Done
+                </button>
+            </div>
+            <div class="flex items-center flex-wrap gap-1 px-2 py-1.5 bg-[#f7f3eb] border-b border-[#c8bead] shrink-0">
+                <button onmousedown="event.preventDefault()" onclick="richExec('notesFullscreenEditor','bold')" title="Bold" class="w-7 h-7 flex items-center justify-center text-[#5c5243] hover:bg-[#e4dccf] rounded font-bold text-xs">B</button>
+                <button onmousedown="event.preventDefault()" onclick="richExec('notesFullscreenEditor','italic')" title="Italic" class="w-7 h-7 flex items-center justify-center text-[#5c5243] hover:bg-[#e4dccf] rounded italic text-xs">I</button>
+                <button onmousedown="event.preventDefault()" onclick="richExec('notesFullscreenEditor','underline')" title="Underline" class="w-7 h-7 flex items-center justify-center text-[#5c5243] hover:bg-[#e4dccf] rounded underline text-xs">U</button>
+                <div class="relative">
+                    <button type="button" onmousedown="event.preventDefault()" onclick="toggleRichMenu('notesFullscreenHeadingMenu', event)" title="Heading (font size preset)" class="h-7 px-2 flex items-center gap-1 text-[10px] font-semibold text-[#5c5243] hover:bg-[#e4dccf] bg-white border border-[#c8bead] rounded cursor-pointer">
+                        <span>Heading</span><i class="fa-solid fa-caret-down text-[8px]"></i>
+                    </button>
+                    <div id="notesFullscreenHeadingMenu" class="rich-toolbar-menu hidden absolute left-0 top-full mt-1 bg-white border border-[#c8bead] rounded shadow-lg z-10 min-w-[150px] py-1">
+                        <button type="button" onmousedown="event.preventDefault()" onclick="richApplyHeading('notesFullscreenEditor',0); document.getElementById('notesFullscreenHeadingMenu').classList.add('hidden');" class="w-full text-left px-3 py-1.5 text-[11px] text-[#3d3529] hover:bg-[#e4dccf]">Normal Text</button>
+                        <button type="button" onmousedown="event.preventDefault()" onclick="richApplyHeading('notesFullscreenEditor',1); document.getElementById('notesFullscreenHeadingMenu').classList.add('hidden');" class="w-full text-left px-3 py-1.5 text-base font-bold text-[#3d3529] hover:bg-[#e4dccf]">Heading 1</button>
+                        <button type="button" onmousedown="event.preventDefault()" onclick="richApplyHeading('notesFullscreenEditor',2); document.getElementById('notesFullscreenHeadingMenu').classList.add('hidden');" class="w-full text-left px-3 py-1.5 text-sm font-bold text-[#3d3529] hover:bg-[#e4dccf]">Heading 2</button>
+                        <button type="button" onmousedown="event.preventDefault()" onclick="richApplyHeading('notesFullscreenEditor',3); document.getElementById('notesFullscreenHeadingMenu').classList.add('hidden');" class="w-full text-left px-3 py-1.5 text-xs font-bold text-[#3d3529] hover:bg-[#e4dccf]">Heading 3</button>
+                    </div>
+                </div>
+                <select onmousedown="event.preventDefault()" onchange="richApplyFontSize('notesFullscreenEditor', this.value); this.selectedIndex=0;" title="Font Size" class="h-7 px-1 text-[10px] font-semibold text-[#5c5243] bg-white border border-[#c8bead] rounded cursor-pointer">
+                    <option value="" selected disabled>Size ▾</option>
+                    <option value="10">10px</option>
+                    <option value="12">12px</option>
+                    <option value="14">14px (Default)</option>
+                    <option value="16">16px</option>
+                    <option value="18">18px</option>
+                    <option value="24">24px</option>
+                    <option value="32">32px</option>
+                    <option value="48">48px</option>
+                </select>
+                <button onmousedown="event.preventDefault()" onclick="richExec('notesFullscreenEditor','insertUnorderedList')" title="Bullet List" class="w-7 h-7 flex items-center justify-center text-[#5c5243] hover:bg-[#e4dccf] rounded"><i class="fa-solid fa-list-ul text-xs"></i></button>
+                <button onmousedown="event.preventDefault()" onclick="richExec('notesFullscreenEditor','insertOrderedList')" title="Numbered List" class="w-7 h-7 flex items-center justify-center text-[#5c5243] hover:bg-[#e4dccf] rounded"><i class="fa-solid fa-list-ol text-xs"></i></button>
+                <button onmousedown="event.preventDefault()" onclick="richApplyCode('notesFullscreenEditor')" title="Code" class="w-7 h-7 flex items-center justify-center text-[#5c5243] hover:bg-[#e4dccf] rounded"><i class="fa-solid fa-code text-xs"></i></button>
+                <input type="color" onmousedown="event.preventDefault()" onchange="richExec('notesFullscreenEditor','foreColor', this.value)" title="Text Color" value="#c0392b" class="w-7 h-7 p-0.5 rounded border border-[#c8bead] cursor-pointer bg-white">
+            </div>
+            <div id="notesFullscreenEditor" contenteditable="true" oninput="syncNotesFullscreenMirror('notesFullscreenEditor')" data-placeholder="Start writing..."
+                 class="notepad-editor flex-1 overflow-y-auto p-3 text-sm text-[#3d3529] bg-white focus:outline-none leading-relaxed"></div>
         </div>
     </div>
 
@@ -1097,7 +1211,7 @@
                         <button type="button" onmousedown="event.preventDefault()" onclick="toggleNotepadHeadingMenu(event)" title="Heading (font size preset)" class="h-7 px-2 flex items-center gap-1 text-[10px] font-semibold text-[#5c5243] hover:bg-[#e4dccf] bg-white border border-[#c8bead] rounded cursor-pointer">
                             <span>Heading</span><i class="fa-solid fa-caret-down text-[8px]"></i>
                         </button>
-                        <div id="notepadHeadingMenu" class="hidden absolute left-0 top-full mt-1 bg-white border border-[#c8bead] rounded shadow-lg z-10 min-w-[150px] py-1">
+                        <div id="notepadHeadingMenu" class="rich-toolbar-menu hidden absolute left-0 top-full mt-1 bg-white border border-[#c8bead] rounded shadow-lg z-10 min-w-[150px] py-1">
                             <button type="button" onmousedown="event.preventDefault()" onclick="notepadApplyHeading(0)" class="w-full text-left px-3 py-1.5 text-[11px] text-[#3d3529] hover:bg-[#e4dccf]">Normal Text</button>
                             <button type="button" onmousedown="event.preventDefault()" onclick="notepadApplyHeading(1)" class="w-full text-left px-3 py-1.5 text-base font-bold text-[#3d3529] hover:bg-[#e4dccf]">Heading 1</button>
                             <button type="button" onmousedown="event.preventDefault()" onclick="notepadApplyHeading(2)" class="w-full text-left px-3 py-1.5 text-sm font-bold text-[#3d3529] hover:bg-[#e4dccf]">Heading 2</button>
@@ -1131,7 +1245,7 @@
                                 class="w-4 h-7 flex items-center justify-center rounded-r border border-[#c8bead] bg-white hover:bg-[#e4dccf] transition">
                             <i class="fa-solid fa-caret-down text-[8px] text-[#5c5243]"></i>
                         </button>
-                        <div id="notepadColorMenu" class="hidden absolute left-0 top-full mt-1 bg-white border border-[#c8bead] rounded shadow-lg z-10 p-2 space-y-2 min-w-[170px]">
+                        <div id="notepadColorMenu" class="rich-toolbar-menu hidden absolute left-0 top-full mt-1 bg-white border border-[#c8bead] rounded shadow-lg z-10 p-2 space-y-2 min-w-[170px]">
                             <div class="flex items-center justify-between gap-2">
                                 <label class="text-[10px] text-[#5c5242] font-semibold">Default Color</label>
                                 <input type="color" id="notepadDefaultColorPicker" onmousedown="event.stopPropagation()" onchange="notepadUpdateColorPrefs()" value="#000000" class="w-6 h-6 p-0 rounded border border-[#c8bead] cursor-pointer">
@@ -1147,6 +1261,21 @@
                     <button onclick="openNotepadVersionHistory()" title="Version History" class="px-2 py-1 text-[11px] font-semibold bg-[#e4dccf] hover:bg-[#d8cebe] text-[#3d3529] rounded border border-[#c8bead] flex items-center gap-1">
                         <i class="fa-solid fa-clock-rotate-left"></i><span class="hidden sm:inline">History</span>
                     </button>
+                    <button onclick="document.getElementById('notepadImportInput').click()" title="Import files (.txt .md .html .docx .rtf .csv .json .xml .log ...)" class="px-2 py-1 text-[11px] font-semibold bg-[#e4dccf] hover:bg-[#d8cebe] text-[#3d3529] rounded border border-[#c8bead] flex items-center gap-1">
+                        <i class="fa-solid fa-file-import"></i><span class="hidden sm:inline">Import</span>
+                    </button>
+                    <input type="file" id="notepadImportInput" multiple class="hidden" onchange="handleNotepadImportInput(this)"
+                           accept=".txt,.text,.md,.markdown,.html,.htm,.xhtml,.docx,.rtf,.csv,.tsv,.json,.xml,.log,.ini,.cfg,.yaml,.yml,.tex,text/*">
+                    <div class="relative">
+                        <button type="button" onclick="toggleRichMenu('notepadExportMenu', event)" title="Export the current note" class="px-2 py-1 text-[11px] font-semibold bg-[#e4dccf] hover:bg-[#d8cebe] text-[#3d3529] rounded border border-[#c8bead] flex items-center gap-1">
+                            <i class="fa-solid fa-file-export"></i><span class="hidden sm:inline">Export</span><i class="fa-solid fa-caret-down text-[8px]"></i>
+                        </button>
+                        <div id="notepadExportMenu" class="rich-toolbar-menu hidden absolute left-0 top-full mt-1 bg-white border border-[#c8bead] rounded shadow-lg z-10 min-w-[190px] py-1">
+                            <button type="button" onclick="exportActiveNote('md')" class="w-full text-left px-3 py-1.5 text-[11px] text-[#3d3529] hover:bg-[#e4dccf] flex items-center gap-2"><i class="fa-brands fa-markdown w-4"></i>Markdown (.md)</button>
+                            <button type="button" onclick="exportActiveNote('txt')" class="w-full text-left px-3 py-1.5 text-[11px] text-[#3d3529] hover:bg-[#e4dccf] flex items-center gap-2"><i class="fa-solid fa-file-lines w-4"></i>Plain Text (.txt)</button>
+                            <button type="button" onclick="exportActiveNote('html')" class="w-full text-left px-3 py-1.5 text-[11px] text-[#3d3529] hover:bg-[#e4dccf] flex items-center gap-2"><i class="fa-solid fa-file-code w-4"></i>HTML (.html)</button>
+                        </div>
+                    </div>
                     <div class="flex-1"></div>
                     <label class="flex items-center space-x-1 text-[10px] text-[#5c5242] font-semibold cursor-pointer select-none" title="When on, a version is saved automatically when you close a note you've edited. When off, only clicking Save creates a version.">
                         <input type="checkbox" id="notepadAutosaveToggle" onchange="handleAutosaveToggle(this.checked)" class="w-3.5 h-3.5 rounded border-[#c8bead]">
@@ -3188,7 +3317,10 @@
             document.getElementById('editEventSingleDay').checked = !evt.endDate || evt.endDate === (evt.startDate || evt.date);
             document.getElementById('editEventImpB').value = evt.impB || 0;
             document.getElementById('editImpBValDisplay').innerText = `${evt.impB || 0}`;
-            document.getElementById('editEventNotes').value = evt.notes || '';
+            document.getElementById('editEventNotes').innerHTML = evt.notes || '';
+            // If the fullscreen editor happens to still be open for this field (e.g.
+            // reopening the edit modal for the same event), keep it in sync too.
+            syncNotesFullscreenMirror('editEventNotes');
 
             const select = document.getElementById('editEventCategory');
             select.innerHTML = '<option value="none">No Category (Uncategorized)</option>';
@@ -3236,7 +3368,7 @@
             evt.title = document.getElementById('editEventTitle').value.trim();
             evt.categoryId = categoryId;
             evt.impB = parseInt(document.getElementById('editEventImpB').value, 10) || 0;
-            evt.notes = document.getElementById('editEventNotes').value.trim();
+            evt.notes = getRichEditorValue('editEventNotes');
 
             saveData();
             closeEditEventModal();
@@ -3624,12 +3756,30 @@
             updateEventDateFieldsVisibility();
         }
 
+        // Notes are now stored as rich HTML (bold/color/etc.), so searching needs the
+        // plain text, not the raw markup.
+        function stripHtmlTags(html) {
+            const tmp = document.createElement('div');
+            tmp.innerHTML = html;
+            return tmp.textContent || tmp.innerText || '';
+        }
+
+        // Reads a rich-text (contenteditable) field's content, but only if it actually
+        // has visible text — avoids saving placeholder-only markup (e.g. a lone <br>)
+        // as if it were real content.
+        function getRichEditorValue(editorId) {
+            const el = document.getElementById(editorId);
+            if (!el) return '';
+            const text = (el.innerText || '').trim();
+            return text ? el.innerHTML : '';
+        }
+
         function handleCreateEvent(e) {
             e.preventDefault();
             const title = document.getElementById('eventTitle').value.trim();
             const categoryId = document.getElementById('eventCategory').value || 'none';
             const impB = parseInt(document.getElementById('eventImpB').value, 10) || 0;
-            const notes = document.getElementById('eventNotes').value.trim();
+            const notes = getRichEditorValue('eventNotes');
             const hasDates = categoryHasConfirmedDates(categoryId);
 
             if (!title) return;
@@ -3676,7 +3826,7 @@
             saveData();
 
             document.getElementById('eventTitle').value = '';
-            document.getElementById('eventNotes').value = '';
+            document.getElementById('eventNotes').innerHTML = '';
             document.getElementById('eventImpB').value = '0';
             updateImpBDisplay(0);
 
@@ -4096,7 +4246,7 @@
             if (query) {
                 list = list.filter(e =>
                     e.title.toLowerCase().includes(query) ||
-                    (e.notes && e.notes.toLowerCase().includes(query)) ||
+                    (e.notes && stripHtmlTags(e.notes).toLowerCase().includes(query)) ||
                     (e.startDate || e.date).includes(query)
                 );
             }
@@ -4418,7 +4568,7 @@
             // firing again to close it.
             const ids = ['dayModal', 'editEventModal', 'editCategoryModal', 'editCategoryTypeModal', 'adminAuthModal',
                          'adminDashboardModal', 'categoryDeleteModal', 'categoryTypeDeleteModal', 'reassignModal', 'reassignTypeModal',
-                         'notepadVersionModal', 'notepadTrashModal'];
+                         'notepadVersionModal', 'notepadTrashModal', 'notesFullscreenModal'];
             return ids.some(id => {
                 const el = document.getElementById(id);
                 return el && !el.classList.contains('hidden');
@@ -4435,6 +4585,7 @@
         // dayModal, and the Task Manager drawer sits behind any true modal). Escape closes
         // only the topmost one that's actually open.
         const MODAL_CLOSE_ORDER = [
+            { isOpen: () => isModalVisible('notesFullscreenModal'), close: () => closeNotesFullscreen() },
             { isOpen: () => isModalVisible('notepadVersionModal'),  close: () => closeNotepadVersionHistory() },
             { isOpen: () => isModalVisible('notepadTrashModal'),    close: () => closeNotepadTrash() },
             { isOpen: () => isModalVisible('reassignModal'),        close: () => closeReassignModal() },
@@ -4841,21 +4992,53 @@
 
         // The content of the most recently saved version under a note's CURRENT name —
         // i.e. what "clean" (not dirty) means for this note right now.
-        function getLastSavedContent(note) {
-            const currentGroup = note.nameHistory && note.nameHistory.length > 0 ? note.nameHistory[note.nameHistory.length - 1] : null;
-            return currentGroup && currentGroup.versions.length > 0 ? currentGroup.versions[0].content : '';
+        // Walks naming history newest-first and returns the group that most recently
+        // had a version saved under it (or null if nothing was ever saved). A rename
+        // creates a new EMPTY group, so "latest saved" must skip past empty groups.
+        function getLatestSavedGroup(note) {
+            const groups = note.nameHistory || [];
+            for (let i = groups.length - 1; i >= 0; i--) {
+                if (groups[i].versions.length > 0) return groups[i];
+            }
+            return null;
         }
 
+        function getLastSavedContent(note) {
+            const g = getLatestSavedGroup(note);
+            return g ? g.versions[0].content : '';
+        }
+
+        // The name this note had when it was last saved. A note that has never been
+        // saved is compared against the name it was created with, so renaming a
+        // brand-new note counts as an unsaved change too.
+        function getLastSavedName(note) {
+            const g = getLatestSavedGroup(note);
+            if (g) return g.name;
+            const groups = note.nameHistory || [];
+            return groups.length > 0 ? groups[0].name : 'Untitled Note';
+        }
+
+        function isNoteNameDirty(note) {
+            const current = ((note.title || '').trim()) || 'Untitled Note';
+            return current !== getLastSavedName(note);
+        }
+
+        function isNoteContentDirty(note) {
+            if (notepadLastSavedSnapshot[note.id] !== undefined) {
+                return notepadLastSavedSnapshot[note.id] !== note.content;
+            }
+            // Not currently open as a tab — compare against the most recently saved
+            // version so the sidebar list can still flag it as unsaved.
+            return getLastSavedContent(note) !== (note.content || '');
+        }
+
+        // A note is "unsaved" if EITHER its text or its name differs from what was last
+        // saved — previously only the text was checked, so a rename alone never showed
+        // up as an unsaved change.
         function isNoteDirty(noteId) {
             const n = notes.find(x => x.id === noteId);
             if (!n) return false;
-            if (notepadLastSavedSnapshot[noteId] !== undefined) {
-                return notepadLastSavedSnapshot[noteId] !== n.content;
-            }
-            // Not currently open as a tab — fall back to comparing against the most
-            // recently saved version (under the note's current name), so the sidebar
-            // list can still flag it as unsaved.
-            return getLastSavedContent(n) !== (n.content || '');
+            return isNoteContentDirty(n) || isNoteNameDirty(n);
         }
 
         function updateNotepadDirtyIndicator() {
@@ -4907,6 +5090,9 @@
             if (!n.nameHistory || n.nameHistory.length === 0) {
                 n.nameHistory = [{ name: n.title || 'Untitled Note', versions: [] }];
             }
+            // Commit any rename still pending from live typing (it's normally only
+            // committed on blur), so the version is filed under the name shown now.
+            commitNoteRename(n, n.title);
             const currentGroup = n.nameHistory[n.nameHistory.length - 1];
             currentGroup.versions.unshift({ content: n.content, timestamp: new Date().toISOString() });
             if (currentGroup.versions.length > 10) currentGroup.versions.length = 10;
@@ -5073,6 +5259,7 @@
                 }
                 renderNotepadTabs();
                 renderNotepadNotesList();
+                updateNotepadDirtyIndicator();
             };
 
             input.onclick = (e) => e.stopPropagation();
@@ -5244,6 +5431,7 @@
             saveNotesToStorage();
             renderNotepadTabs();
             renderNotepadNotesList();
+            updateNotepadDirtyIndicator();
         }
 
         function onNotepadTitleBlur() {
@@ -5254,6 +5442,7 @@
             saveNotesToStorage();
             renderNotepadTabs();
             renderNotepadNotesList();
+            updateNotepadDirtyIndicator();
         }
 
         function onNotepadEditorInput() {
@@ -5280,68 +5469,37 @@
         }
 
         /* --- Markdown formatting toolbar --- */
-        // Runs a native rich-text editing command against the live selection inside the
-        // contenteditable editor (Bold/Italic/Undo/Redo/Lists). Since every toolbar
-        // trigger prevents its own mousedown default, the editor never loses focus, so
-        // execCommand always applies to exactly what's selected — and the effect is
-        // visible immediately, not inserted as literal markdown characters.
-        function notepadExec(command, value) {
-            const editorEl = document.getElementById('notepadEditor');
-            if (!editorEl || editorEl.contentEditable === 'false') return;
-            editorEl.focus();
+        // Generic rich-text engine, usable against ANY contenteditable element by id —
+        // the Notepad editor, the compact Task Notes fields, and the Task Notes
+        // fullscreen editor all share this instead of duplicating the same logic.
+        function richExec(editorId, command, value) {
+            const el = document.getElementById(editorId);
+            if (!el || el.contentEditable === 'false') return;
+            el.focus();
             document.execCommand(command, false, value || null);
-            onNotepadEditorInput();
+            onRichEditorChanged(editorId);
         }
 
-        // Heading dropdown acts as a font-size PRESET: it sets the current line's block
-        // type (Normal/H1/H2/H3), which changes its rendered size immediately — it does
-        // not insert "#" characters, and picking a smaller size after a bigger one works
-        // exactly like picking a bigger one (a real preset, not a one-way counter).
-        function toggleNotepadHeadingMenu(e) {
-            if (e) e.stopPropagation();
-            const menu = document.getElementById('notepadHeadingMenu');
-            if (menu) menu.classList.toggle('hidden');
-        }
-
-        // Single listener closes either dropdown (Heading / Color) on any click outside
-        // it — using .contains() rather than relying only on stopPropagation means
-        // clicks on controls *inside* an open menu (like the two color swatches) don't
-        // accidentally close it either.
-        document.addEventListener('click', (e) => {
-            const headingMenu = document.getElementById('notepadHeadingMenu');
-            if (headingMenu && !headingMenu.classList.contains('hidden') && !headingMenu.contains(e.target)) {
-                headingMenu.classList.add('hidden');
-            }
-            const colorMenu = document.getElementById('notepadColorMenu');
-            if (colorMenu && !colorMenu.classList.contains('hidden') && !colorMenu.contains(e.target)) {
-                colorMenu.classList.add('hidden');
-            }
-        });
-
-        function notepadApplyHeading(level) {
-            const editorEl = document.getElementById('notepadEditor');
-            if (!editorEl || editorEl.contentEditable === 'false') return;
+        function richApplyHeading(editorId, level) {
+            const el = document.getElementById(editorId);
+            if (!el || el.contentEditable === 'false') return;
             const levelNum = parseInt(level, 10) || 0;
-            editorEl.focus();
+            el.focus();
             document.execCommand('formatBlock', false, levelNum > 0 ? `<h${levelNum}>` : '<p>');
-            onNotepadEditorInput();
-
-            const menu = document.getElementById('notepadHeadingMenu');
-            if (menu) menu.classList.add('hidden');
+            onRichEditorChanged(editorId);
         }
 
         // A separate, direct font-size control (apart from the Heading preset) — wraps
         // the current selection in a span with an explicit pixel size, so any exact size
         // can be picked independent of heading level.
-        function notepadApplyFontSize(px) {
-            const editorEl = document.getElementById('notepadEditor');
-            if (!editorEl || editorEl.contentEditable === 'false' || !px) return;
-            editorEl.focus();
+        function richApplyFontSize(editorId, px) {
+            const el = document.getElementById(editorId);
+            if (!el || el.contentEditable === 'false' || !px) return;
+            el.focus();
 
             const sel = window.getSelection();
             if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
                 showToast('Select some text first to change its size.');
-                document.getElementById('notepadFontSizeSelect').selectedIndex = 0;
                 return;
             }
 
@@ -5363,14 +5521,13 @@
             newRange.selectNodeContents(span);
             sel.addRange(newRange);
 
-            onNotepadEditorInput();
-            document.getElementById('notepadFontSizeSelect').selectedIndex = 0;
+            onRichEditorChanged(editorId);
         }
 
-        function notepadApplyCode() {
-            const editorEl = document.getElementById('notepadEditor');
-            if (!editorEl || editorEl.contentEditable === 'false') return;
-            editorEl.focus();
+        function richApplyCode(editorId) {
+            const el = document.getElementById(editorId);
+            if (!el || el.contentEditable === 'false') return;
+            el.focus();
 
             const sel = window.getSelection();
             if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
@@ -5390,7 +5547,157 @@
             newRange.selectNodeContents(code);
             sel.addRange(newRange);
 
-            onNotepadEditorInput();
+            onRichEditorChanged(editorId);
+        }
+
+        // Routes post-edit bookkeeping depending on which editor changed: the Notepad
+        // needs its full save/undo/dirty pipeline; a Task Notes field (compact or
+        // fullscreen) just needs the fullscreen mirror kept in sync, since its content
+        // is only actually read (and saved) when the surrounding form is submitted.
+        function onRichEditorChanged(editorId) {
+            if (editorId === 'notepadEditor') {
+                onNotepadEditorInput();
+                return;
+            }
+            syncNotesFullscreenMirror(editorId);
+        }
+
+        // Runs a native rich-text editing command against the live selection inside the
+        // Notepad's contenteditable editor (Bold/Italic/Undo/Redo/Lists). Since every
+        // toolbar trigger prevents its own mousedown default, the editor never loses
+        // focus, so execCommand always applies to exactly what's selected — and the
+        // effect is visible immediately, not inserted as literal markdown characters.
+        function notepadExec(command, value) {
+            richExec('notepadEditor', command, value);
+        }
+
+        // Generic dropdown-menu toggle, shared by every "Heading" style button (Notepad,
+        // Task Notes fullscreen editor).
+        function toggleRichMenu(menuId, e) {
+            const trigger = e && (e.currentTarget || e.target);
+            if (e) e.stopPropagation();
+            const menu = document.getElementById(menuId);
+            if (!menu) return;
+            if (!menu.classList.contains('hidden')) { menu.classList.add('hidden'); return; }
+            // Only one toolbar dropdown open at a time.
+            document.querySelectorAll('.rich-toolbar-menu').forEach(m => { if (m !== menu) m.classList.add('hidden'); });
+            openRichMenuAt(menu, trigger);
+        }
+
+        // Shows a dropdown anchored under its trigger button but clamped to the visible
+        // window: it's taken out of the toolbar's flow (fixed positioning, so no parent
+        // can clip it), pushed left if it would run off the right edge, and flipped above
+        // the button if there's no room below — so it stays fully on-screen at any
+        // window size or shape.
+        function openRichMenuAt(menu, trigger) {
+            const margin = 8;
+            menu.style.position = 'fixed';
+            menu.style.margin = '0';
+            menu.style.right = 'auto';
+            menu.style.left = '0px';
+            menu.style.top = '0px';
+            menu.style.visibility = 'hidden';
+            menu.classList.remove('hidden');
+
+            const mr = menu.getBoundingClientRect();
+            const tr = trigger && trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : { left: margin, top: margin, bottom: margin };
+            const vw = document.documentElement.clientWidth;
+            const vh = document.documentElement.clientHeight;
+
+            let left = tr.left;
+            if (left + mr.width > vw - margin) left = vw - margin - mr.width;
+            left = Math.max(margin, left);
+
+            let top = tr.bottom + 4;
+            if (top + mr.height > vh - margin) {
+                const above = tr.top - 4 - mr.height;
+                top = above >= margin ? above : Math.max(margin, vh - margin - mr.height);
+            }
+
+            menu.style.left = left + 'px';
+            menu.style.top = top + 'px';
+            menu.style.visibility = 'visible';
+        }
+
+        // The menus are positioned against the window, so a resize would leave them
+        // misplaced — just close them.
+        window.addEventListener('resize', () => {
+            document.querySelectorAll('.rich-toolbar-menu').forEach(m => m.classList.add('hidden'));
+        });
+
+        // Heading dropdown acts as a font-size PRESET: it sets the current line's block
+        // type (Normal/H1/H2/H3), which changes its rendered size immediately — it does
+        // not insert "#" characters, and picking a smaller size after a bigger one works
+        // exactly like picking a bigger one (a real preset, not a one-way counter).
+        function toggleNotepadHeadingMenu(e) {
+            toggleRichMenu('notepadHeadingMenu', e);
+        }
+
+        // Task Notes Fullscreen Editor: a bigger surface with the full toolkit for
+        // whichever compact Notes field (create or edit event form) opened it. No
+        // versions/save/files — it's purely a larger canvas for that one field, synced
+        // live both ways while open and finally on close.
+        let notesFullscreenTargetId = null;
+
+        function openNotesFullscreen(targetId) {
+            const sourceEl = document.getElementById(targetId);
+            if (!sourceEl) return;
+            notesFullscreenTargetId = targetId;
+            const fsEditor = document.getElementById('notesFullscreenEditor');
+            fsEditor.innerHTML = sourceEl.innerHTML;
+            document.getElementById('notesFullscreenModal').classList.remove('hidden');
+            document.getElementById('notesFullscreenModal').classList.add('flex');
+            setTimeout(() => fsEditor.focus(), 50);
+        }
+
+        function closeNotesFullscreen() {
+            syncNotesFullscreenMirror('notesFullscreenEditor');
+            notesFullscreenTargetId = null;
+            document.getElementById('notesFullscreenModal').classList.add('hidden');
+            document.getElementById('notesFullscreenModal').classList.remove('flex');
+        }
+
+        // Keeps the compact Notes field and the fullscreen editor identical while the
+        // fullscreen popup is open, regardless of which one the person is typing in.
+        function syncNotesFullscreenMirror(editorId) {
+            if (!notesFullscreenTargetId) return;
+            if (editorId === 'notesFullscreenEditor') {
+                const sourceEl = document.getElementById(notesFullscreenTargetId);
+                const fsEditor = document.getElementById('notesFullscreenEditor');
+                if (sourceEl && fsEditor) sourceEl.innerHTML = fsEditor.innerHTML;
+            } else if (editorId === notesFullscreenTargetId) {
+                const sourceEl = document.getElementById(editorId);
+                const fsEditor = document.getElementById('notesFullscreenEditor');
+                if (sourceEl && fsEditor) fsEditor.innerHTML = sourceEl.innerHTML;
+            }
+        }
+
+        // Single listener closes any open dropdown (Heading / Color / any Task Notes
+        // heading-style menu) on a click outside it — using .contains() rather than
+        // relying only on stopPropagation means clicks on controls *inside* an open menu
+        // (like the two color swatches) don't accidentally close it either.
+        document.addEventListener('click', (e) => {
+            document.querySelectorAll('.rich-toolbar-menu').forEach(menu => {
+                if (!menu.classList.contains('hidden') && !menu.contains(e.target)) {
+                    menu.classList.add('hidden');
+                }
+            });
+        });
+
+        function notepadApplyHeading(level) {
+            richApplyHeading('notepadEditor', level);
+            const menu = document.getElementById('notepadHeadingMenu');
+            if (menu) menu.classList.add('hidden');
+        }
+
+        function notepadApplyFontSize(px) {
+            richApplyFontSize('notepadEditor', px);
+            const sel = document.getElementById('notepadFontSizeSelect');
+            if (sel) sel.selectedIndex = 0;
+        }
+
+        function notepadApplyCode() {
+            richApplyCode('notepadEditor');
         }
 
         // Text Color split button: the swatch itself toggles between the Secondary color
@@ -5430,15 +5737,17 @@
         function updateNotepadColorSwatch() {
             const bar = document.getElementById('notepadColorSwatchBar');
             const icon = document.getElementById('notepadColorIndicatorIcon');
+            // Show the color the button is ABOUT TO apply on the next click (i.e. the
+            // color it will "return" the text to) — not the color it applied last time.
+            // Those are opposite states once toggled once, which is what made default
+            // and secondary look swapped before.
             const showColor = notepadColorToggledOn ? notepadColorPrefs.default : notepadColorPrefs.secondary;
             if (bar) bar.style.backgroundColor = showColor;
             if (icon) icon.style.color = showColor;
         }
 
         function toggleNotepadColorMenu(e) {
-            if (e) e.stopPropagation();
-            const menu = document.getElementById('notepadColorMenu');
-            if (menu) menu.classList.toggle('hidden');
+            toggleRichMenu('notepadColorMenu', e);
         }
 
         // Text color: applies directly to the selection via the browser's own color
@@ -5549,6 +5858,352 @@
                 e.returnValue = '';
             }
         });
+
+        /* =====================================================================
+           NOTEPAD IMPORT / EXPORT
+           Import: .txt .md .html/.htm .docx .rtf .csv .json .xml .log and other
+           plain-text types (an .html saved as .txt is detected and rendered as HTML).
+           Export: Markdown (.md), plain text (.txt), HTML (.html).
+        ===================================================================== */
+
+        function safeFileName(name) {
+            return ((name || 'Untitled Note').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim() || 'Untitled Note').slice(0, 120);
+        }
+
+        function downloadTextFile(filename, text, mime, withBom) {
+            const blob = new Blob([withBom ? '\uFEFF' + text : text], { type: mime + ';charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        function escapeHtmlText(t) {
+            return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        /* --- Export converters (note HTML -> Markdown / plain text) --- */
+
+        function mdConvertChildren(node, depth) {
+            return Array.from(node.childNodes).map(c => mdConvertNode(c, depth)).join('');
+        }
+
+        function mdList(listEl, ordered, depth) {
+            let n = 1, out = '';
+            Array.from(listEl.children).forEach(li => {
+                if (li.tagName !== 'LI') return;
+                let text = '', nested = '';
+                Array.from(li.childNodes).forEach(c => {
+                    if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) {
+                        nested += mdList(c, c.tagName === 'OL', depth + 1);
+                    } else {
+                        text += mdConvertNode(c, depth);
+                    }
+                });
+                out += '  '.repeat(depth) + (ordered ? `${n++}. ` : '- ') + text.trim() + '\n' + nested;
+            });
+            return out;
+        }
+
+        function mdConvertNode(node, depth) {
+            if (node.nodeType === 3) return node.nodeValue;
+            if (node.nodeType !== 1) return '';
+            const tag = node.tagName.toLowerCase();
+            const inner = () => mdConvertChildren(node, depth);
+            switch (tag) {
+                case 'b': case 'strong': { const t = inner(); return t.trim() ? `**${t.trim()}**` : t; }
+                case 'i': case 'em': { const t = inner(); return t.trim() ? `*${t.trim()}*` : t; }
+                case 'u': return `<u>${inner()}</u>`;
+                case 'code': return '`' + inner() + '`';
+                case 'a': return `[${inner()}](${node.getAttribute('href') || ''})`;
+                case 'br': return '  \n';
+                case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': case 'h6':
+                    return '#'.repeat(parseInt(tag[1], 10)) + ' ' + inner().trim() + '\n\n';
+                case 'p': case 'div': { const t = inner(); return t.trim() ? t.replace(/\s+$/, '') + '\n\n' : '\n'; }
+                case 'ul': case 'ol': return mdList(node, tag === 'ol', depth) + (depth === 0 ? '\n' : '');
+                case 'li': return inner();
+                case 'span': case 'font': {
+                    // Markdown has no color/size syntax, so keep those as inline HTML —
+                    // renderers accept it and colors/sizes survive the round trip.
+                    const color = node.style && node.style.color || node.getAttribute('color');
+                    const size = node.style && node.style.fontSize;
+                    const css = (color ? `color:${color};` : '') + (size ? `font-size:${size};` : '');
+                    return css ? `<span style="${css}">${inner()}</span>` : inner();
+                }
+                default: return inner();
+            }
+        }
+
+        function htmlToMarkdown(html) {
+            const root = document.createElement('div');
+            root.innerHTML = html || '';
+            return mdConvertChildren(root, 0).replace(/\n{3,}/g, '\n\n').trim() + '\n';
+        }
+
+        function textConvertNode(node, depth) {
+            if (node.nodeType === 3) return node.nodeValue;
+            if (node.nodeType !== 1) return '';
+            const tag = node.tagName.toLowerCase();
+            const kids = () => Array.from(node.childNodes).map(c => textConvertNode(c, depth)).join('');
+            if (tag === 'br') return '\n';
+            if (tag === 'ul' || tag === 'ol') {
+                let n = 1, out = '';
+                Array.from(node.children).forEach(li => {
+                    if (li.tagName !== 'LI') return;
+                    let text = '', nested = '';
+                    Array.from(li.childNodes).forEach(c => {
+                        if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) nested += textConvertNode(c, depth + 1);
+                        else text += textConvertNode(c, depth);
+                    });
+                    out += '  '.repeat(depth) + (tag === 'ol' ? `${n++}. ` : '• ') + text.trim() + '\n' + nested;
+                });
+                return out + (depth === 0 ? '\n' : '');
+            }
+            if (/^(p|div|h[1-6]|blockquote|pre)$/.test(tag)) { const t = kids(); return t.trim() ? t.replace(/\s+$/, '') + '\n\n' : '\n'; }
+            return kids();
+        }
+
+        function htmlToPlainText(html) {
+            const root = document.createElement('div');
+            root.innerHTML = html || '';
+            return textConvertNode(root, 0).replace(/\n{3,}/g, '\n\n').trim() + '\n';
+        }
+
+        function exportActiveNote(format) {
+            const menu = document.getElementById('notepadExportMenu');
+            if (menu) menu.classList.add('hidden');
+            const n = getActiveNote();
+            if (!n) { showToast('Open a note first to export it.'); return; }
+
+            const title = ((n.title || '').trim()) || 'Untitled Note';
+            const base = safeFileName(title);
+            const html = n.content || '';
+
+            if (format === 'md') {
+                downloadTextFile(base + '.md', htmlToMarkdown(html), 'text/markdown');
+            } else if (format === 'txt') {
+                downloadTextFile(base + '.txt', htmlToPlainText(html), 'text/plain', true);
+            } else if (format === 'html') {
+                const doc = '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>' + escapeHtmlText(title) + '</title>\n' +
+                    '<style>body{font-family:Georgia,"Times New Roman",serif;max-width:760px;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#3d3529}' +
+                    'code{background:#eee8dc;padding:.1em .35em;border-radius:3px}</style>\n</head>\n<body>\n' + html + '\n</body>\n</html>\n';
+                downloadTextFile(base + '.html', doc, 'text/html');
+            }
+            showToast(`Exported "${title}" as .${format}`);
+        }
+
+        /* --- Import --- */
+
+        // Decodes a file's bytes, handling UTF-16 BOMs and falling back to GBK for
+        // legacy Chinese .txt files that aren't valid UTF-8.
+        function decodeTextBuffer(buf) {
+            const bytes = new Uint8Array(buf);
+            if (bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder('utf-16le').decode(bytes);
+            if (bytes[0] === 0xFE && bytes[1] === 0xFF) return new TextDecoder('utf-16be').decode(bytes);
+            try {
+                return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            } catch (e) {
+                try { return new TextDecoder('gbk').decode(bytes); } catch (e2) { return new TextDecoder('utf-8').decode(bytes); }
+            }
+        }
+
+        function looksLikeHtml(text) {
+            return /<\/?(html|body|p|div|span|h[1-6]|ul|ol|li|br|b|i|u|strong|em|a|table|font)\b[^>]*>/i.test(text);
+        }
+
+        // Imported markup is untrusted: strip scripts, event handlers, javascript: URLs,
+        // and anything that could load remote resources before it goes into the editor.
+        function sanitizeImportedHtml(html) {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            doc.querySelectorAll('script,style,iframe,frame,frameset,object,embed,link,meta,base,form,input,button,textarea,select,noscript,svg,math,audio,video,source').forEach(el => el.remove());
+            doc.body.querySelectorAll('*').forEach(el => {
+                Array.from(el.attributes).forEach(attr => {
+                    const name = attr.name.toLowerCase();
+                    const val = attr.value.trim().toLowerCase();
+                    if (name.startsWith('on') || name === 'class' || name === 'id' || name === 'srcset') {
+                        el.removeAttribute(attr.name);
+                    } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && /^(javascript|vbscript|data:text)/.test(val)) {
+                        el.removeAttribute(attr.name);
+                    } else if (name === 'style' && /url\(|expression|javascript:|@import/i.test(val)) {
+                        el.removeAttribute(attr.name);
+                    }
+                });
+                // Images are only kept when embedded (data: URIs, as Word imports produce);
+                // remote images are dropped so opening a note never phones home.
+                if (el.tagName === 'IMG' && !/^data:image\//i.test(el.getAttribute('src') || '')) el.remove();
+            });
+            return doc.body.innerHTML.trim();
+        }
+
+        function plainTextToHtml(text) {
+            return text.replace(/\r\n?/g, '\n').split('\n')
+                .map(line => line.trim() === '' ? '<p><br></p>' : `<p>${escapeHtmlText(line)}</p>`)
+                .join('');
+        }
+
+        function rtfToText(rtf) {
+            let out = '', i = 0, depth = 0, skipDepth = null;
+            while (i < rtf.length) {
+                const ch = rtf[i];
+                if (ch === '{') {
+                    depth++;
+                    if (skipDepth === null && /^\\(\*|fonttbl|colortbl|stylesheet|info|pict|header|footer)/.test(rtf.slice(i + 1, i + 14))) skipDepth = depth;
+                    i++; continue;
+                }
+                if (ch === '}') {
+                    if (skipDepth !== null && depth === skipDepth) skipDepth = null;
+                    depth--; i++; continue;
+                }
+                if (ch === '\\') {
+                    const next = rtf[i + 1];
+                    if (next === "'") {
+                        if (skipDepth === null) out += String.fromCharCode(parseInt(rtf.substr(i + 2, 2), 16));
+                        i += 4; continue;
+                    }
+                    if (next === '\\' || next === '{' || next === '}') { if (skipDepth === null) out += next; i += 2; continue; }
+                    const m = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(rtf.slice(i, i + 40));
+                    if (m) {
+                        if (skipDepth === null) {
+                            if (m[1] === 'par' || m[1] === 'line') out += '\n';
+                            else if (m[1] === 'tab') out += '\t';
+                            else if (m[1] === 'u' && m[2] !== undefined) {
+                                const code = parseInt(m[2], 10);
+                                out += String.fromCharCode(code < 0 ? code + 65536 : code);
+                                i += m[0].length;
+                                if (rtf[i] && rtf[i] !== '\\' && rtf[i] !== '{' && rtf[i] !== '}') i++; // skip ANSI fallback char
+                                continue;
+                            }
+                        }
+                        i += m[0].length; continue;
+                    }
+                    i++; continue;
+                }
+                if (ch !== '\r' && ch !== '\n' && skipDepth === null) out += ch;
+                i++;
+            }
+            return out;
+        }
+
+        function mdInlineToHtml(text) {
+            return text
+                .replace(/<(?![a-zA-Z\/!])/g, '&lt;')
+                .replace(/`([^`]+)`/g, '<code>$1</code>')
+                .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (m, a, b) => `<strong>${a || b}</strong>`)
+                .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\*)/g, '$1<em>$2</em>')
+                .replace(/(^|[^_\w])_([^_\s][^_]*?)_(?![_\w])/g, '$1<em>$2</em>')
+                .replace(/~~([^~]+)~~/g, '<s>$1</s>')
+                .replace(/!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, '<a href="$2">$1</a>');
+        }
+
+        function markdownToHtml(md) {
+            const lines = md.replace(/\r\n?/g, '\n').split('\n');
+            let html = '', i = 0;
+            const listRe = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+            while (i < lines.length) {
+                const line = lines[i];
+                if (/^```/.test(line)) {
+                    const buf = []; i++;
+                    while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+                    i++;
+                    html += '<pre><code>' + escapeHtmlText(buf.join('\n')) + '</code></pre>';
+                    continue;
+                }
+                const h = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+                if (h) { html += `<h${h[1].length}>${mdInlineToHtml(h[2])}</h${h[1].length}>`; i++; continue; }
+                if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { html += '<hr>'; i++; continue; }
+                if (/^>\s?/.test(line)) {
+                    const buf = [];
+                    while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ''));
+                    html += '<blockquote>' + mdInlineToHtml(buf.join(' ')) + '</blockquote>';
+                    continue;
+                }
+                if (listRe.test(line)) {
+                    const stack = [];
+                    while (i < lines.length && listRe.test(lines[i])) {
+                        const m = listRe.exec(lines[i]);
+                        const indent = m[1].replace(/\t/g, '    ').length;
+                        const type = /\d/.test(m[2]) ? 'ol' : 'ul';
+                        while (stack.length && indent < stack[stack.length - 1].indent) html += '</li></' + stack.pop().type + '>';
+                        const top = stack[stack.length - 1];
+                        if (!top || indent > top.indent) { html += `<${type}><li>`; stack.push({ indent, type }); }
+                        else if (top.type !== type) { html += '</li></' + stack.pop().type + `><${type}><li>`; stack.push({ indent, type }); }
+                        else html += '</li><li>';
+                        html += mdInlineToHtml(m[3]);
+                        i++;
+                    }
+                    while (stack.length) html += '</li></' + stack.pop().type + '>';
+                    continue;
+                }
+                if (line.trim() === '') { i++; continue; }
+                const buf = [];
+                while (i < lines.length && lines[i].trim() !== '' && !/^(#{1,6}\s|```|>\s?)/.test(lines[i]) && !listRe.test(lines[i])) buf.push(lines[i++]);
+                html += '<p>' + mdInlineToHtml(buf.join('\n').replace(/ {2,}\n/g, '<br>').replace(/\n/g, ' ')) + '</p>';
+            }
+            return html;
+        }
+
+        // Turns one chosen file into sanitized editor HTML.
+        async function fileToEditorHtml(file) {
+            const ext = (file.name.split('.').pop() || '').toLowerCase();
+
+            if (ext === 'docx') {
+                if (typeof mammoth === 'undefined') throw new Error('The Word (.docx) reader could not be loaded — check your internet connection and reload the page.');
+                const result = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
+                return sanitizeImportedHtml(result.value);
+            }
+            if (ext === 'doc' || ext === 'odt' || ext === 'pdf') {
+                throw new Error(`.${ext} files aren't supported — save it as .docx, .txt or .html first.`);
+            }
+
+            const text = decodeTextBuffer(await file.arrayBuffer());
+            if (ext === 'html' || ext === 'htm' || ext === 'xhtml') return sanitizeImportedHtml(text);
+            if (ext === 'md' || ext === 'markdown') return sanitizeImportedHtml(markdownToHtml(text));
+            if (ext === 'rtf' || /^\{\\rtf/.test(text)) return plainTextToHtml(rtfToText(text));
+            // .txt (or any other text type): HTML that was saved with a .txt extension
+            // is detected by its tags and rendered as HTML rather than shown as raw code.
+            if (looksLikeHtml(text)) return sanitizeImportedHtml(text);
+            return plainTextToHtml(text);
+        }
+
+        async function handleNotepadImportInput(inputEl) {
+            const files = Array.from(inputEl.files || []);
+            inputEl.value = ''; // allow re-importing the same file later
+            if (files.length === 0) return;
+
+            const folderId = (notepadActiveFolderId !== 'all' && notepadActiveFolderId !== 'none') ? notepadActiveFolderId : null;
+            let imported = 0, lastId = null;
+            const failures = [];
+
+            for (const file of files) {
+                try {
+                    if (file.size > 5 * 1024 * 1024) throw new Error('file is larger than 5 MB');
+                    const html = await fileToEditorHtml(file);
+                    const note = createNoteObject(folderId);
+                    const title = file.name.replace(/\.[^.]+$/, '').trim() || 'Imported Note';
+                    note.content = html;
+                    note.nameHistory = [{ name: title, versions: [] }];
+                    note.title = title;
+                    commitNoteVersion(note.id); // an imported note starts out saved
+                    imported++;
+                    lastId = note.id;
+                } catch (err) {
+                    failures.push(`${file.name}: ${err.message || err}`);
+                }
+            }
+
+            saveNotesToStorage();
+            if (lastId) openNoteTab(lastId);
+            renderNotepadNotesList();
+            renderNotepadTabs();
+
+            if (imported > 0 && failures.length === 0) showToast(`Imported ${imported} note${imported === 1 ? '' : 's'}.`);
+            else if (imported > 0) showToast(`Imported ${imported}; couldn't import: ${failures.join(' | ')}`);
+            else showToast(`Import failed — ${failures.join(' | ')}`);
+        }
 
         window.addEventListener('load', initKeybindSystem);
     </script>
